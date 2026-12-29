@@ -108,8 +108,9 @@ jobs:
           key: profile-${{ hashFiles('cad/Cargo.lock') }}-${{ github.run_id }}
       - name: Where the time goes
         run: |
-          sudo apt-get update -q && sudo apt-get install -y -q rustfilt linux-tools-common linux-tools-azure "linux-tools-$(uname -r)" > /dev/null || true
+          sudo apt-get update -q && sudo apt-get install -y -q linux-tools-common linux-tools-azure "linux-tools-$(uname -r)" > /dev/null || true
           P=$(ls /usr/lib/linux-tools/*/perf | tail -1); nm out/new | wc -l
+          RUSTFLAGS= cargo install -q --locked rustfilt || RUSTFLAGS= cargo install -q rustfilt || true
           sudo sysctl -q kernel.perf_event_max_stack=512
           sudo "$P" record -q -F 199 -g -o out/perf.data out/new open cad/crates/app-exchange/tests/data/f3d/1WireRGBWController.f3d out/p.cad > out/said.txt 2>&1 || tail -3 out/said.txt
           sudo "$P" script -i out/perf.data -F tid,time,ip,sym 2>out/err.txt > out/raw.txt; tail -3 out/err.txt
