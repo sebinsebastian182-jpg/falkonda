@@ -66,7 +66,12 @@ jobs:
           key: import-${{ hashFiles('cad/Cargo.lock') }}-${{ github.run_id }}
       - name: Compare
         run: python3 .github/measure.py
-      - name: Test
+      - name: Where the time goes
         run: |
-          cargo test $WHAT --no-fail-fast -- --include-ignored 2>&1 | tee out/tests.txt
-          grep -E '^test result|FAILED|panicked' out/tests.txt | head -9 | while read -r l; do echo "::notice title=tests::$l"; done
+          sudo apt-get update -q && sudo apt-get install -y -q linux-tools-common linux-tools-azure "linux-tools-$(uname -r)" > /dev/null || true
+          P=$(ls /usr/lib/linux-tools/*/perf | tail -1)
+          sudo "$P" record -q -F 149 --call-graph dwarf,24576 -o out/perf.data out/new open cad/crates/app-exchange/tests/data/f3d/1WireRGBWController.f3d out/p.cad > out/said.txt 2>&1 || tail -3 out/said.txt
+          sudo "$P" script -i out/perf.data -F tid,time,ip,sym 2>/dev/null > out/perf.txt
+          python3 .github/where.py out/perf.txt
+      - name: Test
+        run: cargo test $WHAT --no-fail-fast
