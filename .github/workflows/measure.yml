@@ -64,14 +64,54 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/git
           key: import-${{ hashFiles('cad/Cargo.lock') }}-${{ github.run_id }}
-      - name: Compare
-        run: python3 .github/measure.py
+      - name: Another way to get memory
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y -q libmimalloc2.0 libjemalloc2 > /dev/null
+          F=cad/crates/app-exchange/tests/data/f3d/1WireRGBWController.f3d
+          for w in old new; do for l in "" $(ls /usr/lib/x86_64-linux-gnu/libmimalloc.so.2* | head -1) $(ls /usr/lib/x86_64-linux-gnu/libjemalloc.so.2); do
+            s=$(date +%s%N); LD_PRELOAD=$l out/$w open $F out/x.cad > /dev/null; e=$(date +%s%N); echo "::notice title=memory::$w with ${l:-the usual one}: $(( (e-s)/1000000 )) ms, $(md5sum < out/x.cad | cut -c1-8)"
+          done; done
+  profile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    env:
+      RUSTFLAGS: -C force-frame-pointers=yes -C symbol-mangling-version=v0
+      CARGO_PROFILE_TEST_STRIP: none
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install $RUST --profile minimal --no-self-update && rustup default $RUST
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            cad/.kernel
+            target
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git
+          key: profile-${{ hashFiles('cad/Cargo.lock') }}-${{ github.run_id }}
+          restore-keys: profile-${{ hashFiles('cad/Cargo.lock') }}-
+      - run: ./cad/kernel/setup.sh
+      - run: |
+          cargo build --locked --manifest-path cad/Cargo.toml --target-dir target -p app-exchange --profile test --bin cad-exchange
+          mkdir -p out && cp target/debug/cad-exchange out/new
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: always()
+        with:
+          path: |
+            cad/.kernel
+            target
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git
+          key: profile-${{ hashFiles('cad/Cargo.lock') }}-${{ github.run_id }}
       - name: Where the time goes
         run: |
-          sudo apt-get update -q && sudo apt-get install -y -q linux-tools-common linux-tools-azure "linux-tools-$(uname -r)" > /dev/null || true
-          P=$(ls /usr/lib/linux-tools/*/perf | tail -1)
-          sudo "$P" record -q -F 149 --call-graph dwarf,24576 -o out/perf.data out/new open cad/crates/app-exchange/tests/data/f3d/1WireRGBWController.f3d out/p.cad > out/said.txt 2>&1 || tail -3 out/said.txt
-          sudo "$P" script -i out/perf.data -F tid,time,ip,sym 2>/dev/null > out/perf.txt
+          sudo apt-get update -q && sudo apt-get install -y -q rustfilt linux-tools-common linux-tools-azure "linux-tools-$(uname -r)" > /dev/null || true
+          P=$(ls /usr/lib/linux-tools/*/perf | tail -1); nm out/new | wc -l
+          sudo sysctl -q kernel.perf_event_max_stack=512
+          sudo "$P" record -q -F 199 -g -o out/perf.data out/new open cad/crates/app-exchange/tests/data/f3d/1WireRGBWController.f3d out/p.cad > out/said.txt 2>&1 || tail -3 out/said.txt
+          sudo "$P" script -i out/perf.data -F tid,time,ip,sym 2>out/err.txt > out/raw.txt; tail -3 out/err.txt
+          (rustfilt < out/raw.txt || cat out/raw.txt) > out/perf.txt; head -60 out/perf.txt
           python3 .github/where.py out/perf.txt
-      - name: Test
-        run: cargo test $WHAT --no-fail-fast
