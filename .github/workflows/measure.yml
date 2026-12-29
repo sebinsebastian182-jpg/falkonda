@@ -1,0 +1,72 @@
+# Only for trying something out in this fork.
+name: measure
+on:
+  push:
+    branches: ["measure-*"]
+permissions:
+  contents: read
+concurrency:
+  group: measure-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  RUST: 1.100.1
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+defaults:
+  run:
+    shell: bash
+jobs:
+  import:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    env:
+      WHAT: --locked --manifest-path cad/Cargo.toml --target-dir target -p app-exchange
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 20
+      - run: rustup toolchain install $RUST --profile minimal --no-self-update && rustup default $RUST
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            cad/.kernel
+            target
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git
+          key: import-${{ hashFiles('cad/Cargo.lock') }}-${{ github.run_id }}
+          restore-keys: import-${{ hashFiles('cad/Cargo.lock') }}-
+      - run: ./cad/kernel/setup.sh
+      - name: Build the new one and its tests
+        run: |
+          cargo test $WHAT --no-run
+          cargo build $WHAT --profile test --bin cad-exchange
+          mkdir -p out && cp target/debug/cad-exchange out/new
+      - name: Build the old one
+        run: |
+          git show $OLD:cad/crates/app-exchange/src/steps.rs > cad/crates/app-exchange/src/steps.rs
+          git show $OLD:cad/crates/app-exchange/src/main.rs > cad/crates/app-exchange/src/main.rs
+          git show $OLD:cad/crates/app-exchange/src/whole.rs > cad/crates/app-exchange/src/whole.rs
+          cargo build $WHAT --profile test --bin cad-exchange
+          cp target/debug/cad-exchange out/old
+          git checkout -q HEAD -- cad
+        env:
+          OLD: f353b33404b7bcae4afdd0f87b485e6c985f80662bba5ab1d405bf242ec61d57
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: always()
+        with:
+          path: |
+            cad/.kernel
+            target
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git
+          key: import-${{ hashFiles('cad/Cargo.lock') }}-${{ github.run_id }}
+      - name: Compare
+        run: python3 .github/measure.py
+      - name: Test
+        run: |
+          cargo test $WHAT --no-fail-fast -- --include-ignored 2>&1 | tee out/tests.txt
+          grep -E '^test result|FAILED|panicked' out/tests.txt | head -9 | while read -r l; do echo "::notice title=tests::$l"; done
